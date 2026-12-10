@@ -4,7 +4,7 @@
 # ============================================================================
 .include "ingot.inc"
 
-.include "mem.inc"
+.include "core/mem.inc"
 
 # The body is a chunk-pool run that grows by doubling (_res_grow): no cap
 # but MEMORY_ITEM_MAX / MEMORY_LIMIT, where PHP's "Allowed memory size"
@@ -416,33 +416,24 @@ FN _response_json
 
 # void _abort(code) — renders resources/views/errors/<code>.blade.html if present
 FN _abort
-    ENTER 64
+    ENTER
     mov rbx, rdi
     mov qword ptr fs:[T_res_status], rbx
     call _response_clear
     lea rax, [rip + l_ctype_html]
     mov qword ptr fs:[T_res_ctype], rax
-    mov rdi, rsp
-    LSTR rsi, "errors."
-    call _buf_cstr
-    mov rdi, rax
-    mov rsi, rbx
-    call _buf_uint
-    mov byte ptr [rax], 0
-    mov rsi, rax
-    sub rsi, rsp
-    mov rdi, rsp
-    call _view_exists
+    mov edi, HOOK_ERROR_PAGE                # the error-page renderer slot (View registers
+    call _hook_find                         # _view_error_page: errors/<status>.blade.html)
     test rax, rax
     jz 1f
+    mov r12, rax
     mov rdi, rbx
     call _status_text
     mov rsi, rax
-    LSTR rdi, "message"
-    call _view_with_cstr
-    mov rdi, rsp
-    call _view
-    jmp 2f
+    mov rdi, rbx
+    call r12                                # handled = fn(status, message)
+    test rax, rax
+    jnz 2f
 1:  mov rdi, rbx
     call _echo_uint
     LSTR rdi, " | "

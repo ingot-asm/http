@@ -56,3 +56,31 @@ FN _RedirectTrailingSlash
     LEAVE
 8:  xor eax, eax
     LEAVE
+
+# int _middleware_run(group) — the group's middleware (MW_GLOBAL, MW_WEB:
+# the middleware registry, sorted at boot) in order, until one answers the
+# request itself (non-zero, returned)
+#   rbx cursor  r12 group  r13 end
+FN _middleware_run
+    ENTER
+    mov r12, rdi
+    REG_BOUNDS rbx, r13, middleware
+1:  cmp rbx, r13
+    jae 8f
+    cmp qword ptr [rbx + 16], r12
+    jne 2f
+    call qword ptr [rbx]
+    test rax, rax
+    jnz 9f                                  # short-circuited
+2:  add rbx, REG_ENTRY
+    jmp 1b
+8:  xor eax, eax
+9:  LEAVE
+
+# HOOK_BOOT (Http/registry.s): the middleware registry in ascending order,
+# then declaration order — sorted once, before any thread starts
+FN _middleware_boot
+    REG_BOUNDS rdi, rsi, middleware
+    mov edx, REG_ENTRY
+    mov ecx, 8                              # the order field
+    jmp _reg_sort

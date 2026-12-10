@@ -53,3 +53,32 @@ FN _RedirectTrailingSlash
     LEAVE
 8:  mov x0, #0
     LEAVE
+
+// int _middleware_run(group) — the group's middleware (MW_GLOBAL, MW_WEB:
+// the middleware registry, sorted at boot) in order, until one answers the
+// request itself (non-zero, returned)
+//   x19 cursor  x20 group  x21 end
+FN _middleware_run
+    ENTER
+    mov x20, x0
+    REG_BOUNDS x19, x21, middleware
+1:  cmp x19, x21
+    b.hs 8f
+    ldr x9, [x19, #16]
+    cmp x9, x20
+    b.ne 2f
+    ldr x9, [x19]
+    blr x9
+    cbnz x0, 9f                     // short-circuited
+2:  add x19, x19, #REG_ENTRY
+    b 1b
+8:  mov x0, #0
+9:  LEAVE
+
+// HOOK_BOOT (Http/registry.s): the middleware registry in ascending order,
+// then declaration order — sorted once, before any thread starts
+FN _middleware_boot
+    REG_BOUNDS x0, x1, middleware
+    mov x2, #REG_ENTRY
+    mov x3, #8                      // the order field
+    b _reg_sort

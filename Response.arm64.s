@@ -3,7 +3,7 @@
 // ============================================================================
 .include "ingot.inc"
 
-.include "mem.inc"
+.include "core/mem.inc"
 
 // The body is a chunk-pool run that grows by doubling (_res_grow): no cap
 // but MEMORY_ITEM_MAX / MEMORY_LIMIT, where PHP's "Allowed memory size"
@@ -428,31 +428,21 @@ FN _response_json
 // void _abort(code) — renders resources/views/errors/<code>.blade.html if present
 FN _abort
     ENTER
-    sub sp, sp, #64
     mov x19, x0
     TSTG x19, T_res_status, x9
     bl _response_clear
     LA x9, l_ctype_html
     TSTG x9, T_res_ctype, x10
-    mov x0, sp
-    LSTR x1, "errors."
-    bl _buf_cstr
-    mov x1, x19
-    bl _buf_uint
-    strb wzr, [x0]
-    mov x20, x0
-    mov x0, sp
-    sub x1, x20, x0
-    bl _view_exists
+    mov x0, #HOOK_ERROR_PAGE        // the error-page renderer slot (View registers
+    bl _hook_find                   // _view_error_page: errors/<status>.blade.html)
     cbz x0, 1f
+    mov x20, x0
     mov x0, x19
     bl _status_text
     mov x1, x0
-    LSTR x0, "message"
-    bl _view_with_cstr
-    mov x0, sp
-    bl _view
-    b 2f
+    mov x0, x19
+    blr x20                         // handled = fn(status, message)
+    cbnz x0, 2f
 1:  mov x0, x19
     bl _echo_uint
     LSTR x0, " | "
@@ -461,7 +451,6 @@ FN _abort
     bl _status_text
     bl _echo_cstr
 2:  TSTG x19, T_res_status, x9
-    add sp, sp, #64
     LEAVE
 
 // void _response_send(fd)
