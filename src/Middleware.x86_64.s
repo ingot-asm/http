@@ -5,22 +5,22 @@
 # ============================================================================
 .include "ingot.inc"
 
-# `ingot down` creates storage/framework/down
-FN _PreventRequestsDuringMaintenance
+# `anvil down` creates storage/framework/down
+FN _http_PreventRequestsDuringMaintenance
     ENTER
     LSTR rdi, "storage/framework/down"
-    call _file_exists
+    call _core_file_exists
     test rax, rax
     jz 1f
     mov edi, 503
-    call _abort
+    call _http_abort
     mov eax, 1
 1:  LEAVE
 
 # "/posts/" -> 301 "/posts"
 #   rbx path, r12 path len, r13 len without the slash, r14 query, r15 query len,
 #   [rsp] redirect buffer
-FN _RedirectTrailingSlash
+FN _http_RedirectTrailingSlash
     ENTER 16
     TLDG rbx, T_req_path
     TLDG r12, T_req_path_len
@@ -32,36 +32,36 @@ FN _RedirectTrailingSlash
     TLDG r14, T_req_query
     TLDG r15, T_req_query_len
     lea rdi, [r12 + r15 + 2]
-    call _arena_alloc
+    call _core_arena_alloc
     test rax, rax
     jz 8f
     mov qword ptr [rsp], rax
     mov rdi, rax
     mov rsi, rbx
     mov rdx, r13
-    call _mem_copy
+    call _core_mem_copy
     test r15, r15
     jz 1f
     mov byte ptr [rax], 63
     lea rdi, [rax + 1]
     mov rsi, r14
     mov rdx, r15
-    call _mem_copy
+    call _core_mem_copy
 1:  mov rdi, qword ptr [rsp]
     mov rsi, rax
     sub rsi, rdi
     mov edx, 301
-    call _redirect
+    call _http_redirect
     mov eax, 1
     LEAVE
 8:  xor eax, eax
     LEAVE
 
-# int _middleware_run(group) — the group's middleware (MW_GLOBAL, MW_WEB:
+# int _http_middleware_run(group) — the group's middleware (MW_GLOBAL, MW_WEB:
 # the middleware registry, sorted at boot) in order, until one answers the
 # request itself (non-zero, returned)
 #   rbx cursor  r12 group  r13 end
-FN _middleware_run
+FN _http_middleware_run
     ENTER
     mov r12, rdi
     REG_BOUNDS rbx, r13, middleware
@@ -79,8 +79,8 @@ FN _middleware_run
 
 # HOOK_BOOT (Http/registry.s): the middleware registry in ascending order,
 # then declaration order — sorted once, before any thread starts
-FN _middleware_boot
+FN _http_middleware_boot
     REG_BOUNDS rdi, rsi, middleware
     mov edx, REG_ENTRY
     mov ecx, 8                              # the order field
-    jmp _reg_sort
+    jmp _core_reg_sort

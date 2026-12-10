@@ -3,4 +3,4 @@
 // ============================================================================
 .include "ingot.inc"
 
-HOOK HOOK_BOOT, -90, _middleware_boot           /* sort the middleware registry by order (stable) */
+HOOK HOOK_BOOT, -90, _http_middleware_boot           /* sort the middleware registry by order (stable) */

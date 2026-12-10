@@ -5,13 +5,13 @@
 
 .include "core/mem.inc"
 
-// The body is a chunk-pool run that grows by doubling (_res_grow): no cap
+// The body is a chunk-pool run that grows by doubling (_http_res_grow): no cap
 // but MEMORY_ITEM_MAX / MEMORY_LIMIT, where PHP's "Allowed memory size"
-// fatal error is raised under a _mem_catch (Support/Memory). A body above
-// RES_KEEP is given back to the pool at the next _response_reset.
+// fatal error is raised under a _core_mem_catch (Support/Memory). A body above
+// RES_KEEP is given back to the pool at the next _http_response_reset.
 .equ RES_INIT, 0x40000              // 256 KiB, allocated at the first echo
 .equ RES_KEEP, 0x200000             // 2 MiB
-.equ RES_EXTRA_CAP, 2048            // headers added with _response_header
+.equ RES_EXTRA_CAP, 2048            // headers added with _http_response_header
 
 SECTION_DATA
 .p2align 3
@@ -19,8 +19,8 @@ SECTION_DATA
 SECTION_CSTRING
 l_ctype_html: .asciz "text/html; charset=UTF-8"
 
-// void _response_reset()
-FN _response_reset
+// void _http_response_reset()
+FN _http_response_reset
     mov x9, #200
     TSTG x9, T_res_status, x10
     TSTG xzr, T_res_len, x10
@@ -37,23 +37,23 @@ FN _response_reset
 1:  TLDG x0, T_res_buf
     TSTG xzr, T_res_buf, x10
     TSTG xzr, T_res_cap, x10
-    b _chunk_free
+    b _core_chunk_free
 
-// void _response_release() — the body buffer back to the pool (a worker
+// void _http_response_release() — the body buffer back to the pool (a worker
 // thread that exits, phase T)
-FN _response_release
+FN _http_response_release
     TLDG x0, T_res_buf
     TLDG x1, T_res_cap
     TSTG xzr, T_res_buf, x10
     TSTG xzr, T_res_cap, x10
     TSTG xzr, T_res_len, x10
     cbz x0, 1f
-    b _chunk_free
+    b _core_chunk_free
 1:  ret
 
-// bool _res_grow(need) — capacity for `need` bytes of body (copying what is
-// there); 0 when refused (outside a _mem_catch: the caller truncates)
-FN _res_grow
+// bool _http_res_grow(need) — capacity for `need` bytes of body (copying what is
+// there); 0 when refused (outside a _core_mem_catch: the caller truncates)
+FN _http_res_grow
     ENTER
     mov x19, x0
     TLDG x20, T_res_cap
@@ -68,49 +68,49 @@ FN _res_grow
     mov x9, #MEM_CHUNK_MASK
     add x21, x21, x9
     and x21, x21, #~MEM_CHUNK_MASK
-    LDG x9, _mem_item_max
+    LDG x9, _core_mem_item_max
     cmp x21, x9
     b.ls 1f
     cmp x19, x9                     // over the item cap: as much as allowed
     b.hi 7f
     mov x21, x9
 1:  mov x0, x21
-    bl _chunk_alloc
+    bl _core_chunk_alloc
     cbz x0, 6f
     mov x22, x0
     TLDG x1, T_res_buf
     TLDG x2, T_res_len
-    bl _mem_copy
+    bl _core_mem_copy
     TLDG x0, T_res_buf
     mov x1, x20
-    bl _chunk_free
+    bl _core_chunk_free
     TSTG x22, T_res_buf, x9
     TSTG x21, T_res_cap, x9
 8:  mov x0, #1
     LEAVE
 7:  mov x1, #MEM_E_ITEM
 6:  mov x0, x19
-    bl _mem_fail
+    bl _core_mem_fail
     mov x0, #0
     LEAVE
 
-// void _response_status(code)
-FN _response_status
+// void _http_response_status(code)
+FN _http_response_status
     TSTG x0, T_res_status, x9
     ret
 
-// void _response_type(cstr)
-FN _response_type
+// void _http_response_type(cstr)
+FN _http_response_type
     TSTG x0, T_res_ctype, x9
     ret
 
-// void _response_clear() — discard body written so far
-FN _response_clear
+// void _http_response_clear() — discard body written so far
+FN _http_response_clear
     TSTG xzr, T_res_len, x9
     ret
 
-// void _echo(ptr, len) — append raw bytes to the response body
-FN _echo
+// void _http_echo(ptr, len) — append raw bytes to the response body
+FN _http_echo
     TLA x9, T_res_len
     ldr x10, [x9]
     add x11, x10, x1
@@ -130,35 +130,35 @@ FN _echo
     mov x29, sp
     stp x0, x1, [sp, #16]
     mov x0, x11
-    bl _res_grow
+    bl _http_res_grow
     mov x9, x0
     ldp x0, x1, [sp, #16]
     ldp x29, x30, [sp], #32
-    cbnz x9, _echo
+    cbnz x9, _http_echo
     ret                             // refused: dropped (no catch)
 
-// void _echo_cstr(cstr)
-FN _echo_cstr
+// void _http_echo_cstr(cstr)
+FN _http_echo_cstr
     mov x9, x0
 1:  ldrb w10, [x9], #1
     cbnz w10, 1b
     sub x1, x9, x0
     sub x1, x1, #1
-    b _echo
+    b _http_echo
 
-// void _echo_uint(n)
-FN _echo_uint
+// void _http_echo_uint(n)
+FN _http_echo_uint
     stp x29, x30, [sp, #-48]!
     mov x29, sp
     add x1, sp, #16
-    bl _uint_to_str
+    bl _core_uint_to_str
     mov x1, x0
     add x0, sp, #16
-    bl _echo
+    bl _http_echo
     ldp x29, x30, [sp], #48
     ret
 
-// RES_ROOM — inside _echo_e / _echo_json: x10 = length, x12 = buffer,
+// RES_ROOM — inside _http_echo_e / _http_echo_json: x10 = length, x12 = buffer,
 // x13 = capacity - 16. When x10 >= x13 the body grows (x0, x1 kept), or the
 // rest is dropped (branch to \full).
 .macro RES_ROOM full
@@ -170,7 +170,7 @@ FN _echo_uint
     str x10, [x9]
     add x0, x10, #4096
     add x0, x0, x1
-    bl _res_grow
+    bl _http_res_grow
     mov x14, x0
     ldp x0, x1, [sp, #16]
     ldp x29, x30, [sp], #32
@@ -183,8 +183,8 @@ FN _echo_uint
 room_ok_\@:
 .endm
 
-// void _echo_e(ptr, len) — {{ }} : htmlspecialchars(ENT_QUOTES)
-FN _echo_e
+// void _http_echo_e(ptr, len) — {{ }} : htmlspecialchars(ENT_QUOTES)
+FN _http_echo_e
     TLA x9, T_res_len
     ldr x10, [x9]
     TLDG x12, T_res_buf
@@ -225,8 +225,8 @@ FN _echo_e
 9:  str x10, [x9]
     ret
 
-// void _echo_json(ptr, len) — a JSON string literal, quoted and escaped
-FN _echo_json
+// void _http_echo_json(ptr, len) — a JSON string literal, quoted and escaped
+FN _http_echo_json
     TLA x9, T_res_len
     ldr x10, [x9]
     TLDG x12, T_res_buf
@@ -278,17 +278,17 @@ FN _echo_json
 9:  str x10, [x9]
     ret
 
-// void _echo_json_cstr(cstr)
-FN _echo_json_cstr
+// void _http_echo_json_cstr(cstr)
+FN _http_echo_json_cstr
     mov x9, x0
 1:  ldrb w10, [x9], #1
     cbnz w10, 1b
     sub x1, x9, x0
     sub x1, x1, #1
-    b _echo_json
+    b _http_echo_json
 
-// cstr _status_text(code)
-FN _status_text
+// cstr _http_status_text(code)
+FN _http_status_text
     LA x9, l_status_table
 1:  ldr x10, [x9], #16
     cbz x10, 2f
@@ -299,10 +299,10 @@ FN _status_text
 2:  LSTR x0, "Unknown"
     ret
 
-// void _redirect(ptr, len, code) — RedirectResponse. The Location must fit
+// void _http_redirect(ptr, len, code) — RedirectResponse. The Location must fit
 // the header buffer (_res_hdr): a longer one is a 400 instead.
 .equ LOCATION_MAX, 4096
-FN _redirect
+FN _http_redirect
     ENTER
     mov x19, x0
     mov x20, x1
@@ -310,40 +310,40 @@ FN _redirect
     cmp x20, #LOCATION_MAX
     b.ls 1f
     mov x0, #400
-    bl _abort
+    bl _http_abort
     LEAVE
-1:  bl _arena_dup
+1:  bl _core_arena_dup
     TSTG x0, T_res_loc, x9
     TSTG x1, T_res_loc_len, x9
     TSTG x21, T_res_status, x9
-    bl _response_clear
+    bl _http_response_clear
     LSTR x0, "<!DOCTYPE html><meta http-equiv='refresh' content='0;url="
-    bl _echo_cstr
+    bl _http_echo_cstr
     mov x0, x19
     mov x1, x20
-    bl _echo_e
+    bl _http_echo_e
     LSTR x0, "'>Redirecting..."
-    bl _echo_cstr
+    bl _http_echo_cstr
     LEAVE
 
-// void _redirect_to(cstr) — 302
-FN _redirect_to
+// void _http_redirect_to(cstr) — 302
+FN _http_redirect_to
     stp x29, x30, [sp, #-32]!
     mov x29, sp
     str x19, [sp, #16]
     mov x19, x0
-    bl _str_len
+    bl _core_str_len
     mov x1, x0
     mov x0, x19
     mov x2, #302
-    bl _redirect
+    bl _http_redirect
     ldr x19, [sp, #16]
     ldp x29, x30, [sp], #32
     ret
 
-// bool _response_header(name_cstr, value_ptr, value_len) — add "Name: value".
+// bool _http_response_header(name_cstr, value_ptr, value_len) — add "Name: value".
 // Refused (0) when the value holds CR/LF (header injection) or won't fit.
-FN _response_header
+FN _http_response_header
     ENTER
     mov x19, x0
     mov x20, x1
@@ -358,7 +358,7 @@ FN _response_header
     b.eq 8f
     add x9, x9, #1
     b 1b
-2:  bl _str_len
+2:  bl _core_str_len
     TLDG x22, T_res_extra_len
     add x9, x22, x0
     add x9, x9, x21
@@ -368,14 +368,14 @@ FN _response_header
     TLA x23, T_res_extra
     add x0, x23, x22
     mov x1, x19
-    bl _buf_cstr
+    bl _core_buf_cstr
     mov w9, #58
     strb w9, [x0], #1
     mov w9, #32
     strb w9, [x0], #1
     mov x1, x20
     mov x2, x21
-    bl _mem_copy
+    bl _core_mem_copy
     mov w9, #13
     strb w9, [x0], #1
     mov w9, #10
@@ -387,124 +387,124 @@ FN _response_header
 8:  mov x0, #0
     LEAVE
 
-// bool _response_cookie(name_cstr, value_ptr, value_len) — Set-Cookie with
+// bool _http_response_cookie(name_cstr, value_ptr, value_len) — Set-Cookie with
 // the session cookie's attributes: Path=/; HttpOnly; SameSite=Lax
-FN _response_cookie
+FN _http_response_cookie
     ENTER
     sub sp, sp, #256
     mov x19, x0
     mov x20, x1
     mov x21, x2
-    bl _str_len
+    bl _core_str_len
     add x9, x0, x21
     cmp x9, #200
     b.hi 8f
     mov x0, sp
     mov x1, x19
-    bl _buf_cstr
+    bl _core_buf_cstr
     mov w9, #61
     strb w9, [x0], #1
     mov x1, x20
     mov x2, x21
-    bl _mem_copy
+    bl _core_mem_copy
     LSTR x1, "; path=/; httponly; samesite=lax"
-    bl _buf_cstr
+    bl _core_buf_cstr
     mov x9, sp
     sub x2, x0, x9
     mov x1, sp
     LSTR x0, "Set-Cookie"
-    bl _response_header
+    bl _http_response_header
     add sp, sp, #256
     LEAVE
 8:  mov x0, #0
     add sp, sp, #256
     LEAVE
 
-// void _response_json() — switch content type to JSON
-FN _response_json
+// void _http_response_json() — switch content type to JSON
+FN _http_response_json
     LSTR x0, "application/json"
-    b _response_type
+    b _http_response_type
 
-// void _abort(code) — renders resources/views/errors/<code>.blade.html if present
-FN _abort
+// void _http_abort(code) — renders resources/views/errors/<code>.blade.html if present
+FN _http_abort
     ENTER
     mov x19, x0
     TSTG x19, T_res_status, x9
-    bl _response_clear
+    bl _http_response_clear
     LA x9, l_ctype_html
     TSTG x9, T_res_ctype, x10
     mov x0, #HOOK_ERROR_PAGE        // the error-page renderer slot (View registers
-    bl _hook_find                   // _view_error_page: errors/<status>.blade.html)
+    bl _core_hook_find                   // _view_error_page: errors/<status>.blade.html)
     cbz x0, 1f
     mov x20, x0
     mov x0, x19
-    bl _status_text
+    bl _http_status_text
     mov x1, x0
     mov x0, x19
     blr x20                         // handled = fn(status, message)
     cbnz x0, 2f
 1:  mov x0, x19
-    bl _echo_uint
+    bl _http_echo_uint
     LSTR x0, " | "
-    bl _echo_cstr
+    bl _http_echo_cstr
     mov x0, x19
-    bl _status_text
-    bl _echo_cstr
+    bl _http_status_text
+    bl _http_echo_cstr
 2:  TSTG x19, T_res_status, x9
     LEAVE
 
-// void _response_send(fd)
-FN _response_send
+// void _http_response_send(fd)
+FN _http_response_send
     ENTER
     mov x19, x0
     TLA x20, T_res_hdr
     mov x0, x20
     LSTR x1, "HTTP/1.1 "
-    bl _buf_cstr
+    bl _core_buf_cstr
     TLDG x1, T_res_status
-    bl _buf_uint
+    bl _core_buf_uint
     mov w9, #32
     strb w9, [x0], #1
     mov x21, x0
     TLDG x0, T_res_status
-    bl _status_text
+    bl _http_status_text
     mov x1, x0
     mov x0, x21
-    bl _buf_cstr
+    bl _core_buf_cstr
     LSTR x1, "\r\nContent-Type: "
-    bl _buf_cstr
+    bl _core_buf_cstr
     TLDG x1, T_res_ctype
-    bl _buf_cstr
+    bl _core_buf_cstr
     LSTR x1, "\r\nContent-Length: "
-    bl _buf_cstr
+    bl _core_buf_cstr
     TLDG x1, T_res_len
-    bl _buf_uint
+    bl _core_buf_uint
     LSTR x1, "\r\n"
-    bl _buf_cstr
+    bl _core_buf_cstr
     TLDG x2, T_res_loc_len
     cbz x2, 1f
     LSTR x1, "Location: "
-    bl _buf_cstr
+    bl _core_buf_cstr
     TLDG x1, T_res_loc
     TLDG x2, T_res_loc_len
-    bl _mem_copy
+    bl _core_mem_copy
     LSTR x1, "\r\n"
-    bl _buf_cstr
+    bl _core_buf_cstr
 1:  TLA x1, T_res_extra
     TLDG x2, T_res_extra_len
-    bl _mem_copy
+    bl _core_mem_copy
     LSTR x1, "X-Powered-By: Ingot (arm64)\r\nX-Frame-Options: SAMEORIGIN\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n"
-    bl _buf_cstr
+    bl _core_buf_cstr
     sub x2, x0, x20
     mov x1, x20
     mov x0, x19
-    bl _write_all
+    bl _core_write_all
     TLDG x9, T_req_is_head
     cbnz x9, 2f
     mov x0, x19
     TLDG x1, T_res_buf
     TLDG x2, T_res_len
-    bl _write_all
+    bl _core_write_all
 2:  LEAVE
 
 // ---------------------------------------------------------------------------

@@ -12,13 +12,13 @@
 SECTION_DATA
 .p2align 3
 
-// long _request_read(fd) — reads headers + Content-Length body. <=0 on failure.
-FN _request_read
+// long _http_request_read(fd) — reads headers + Content-Length body. <=0 on failure.
+FN _http_request_read
     ENTER
     mov x19, x0
     mov x0, #REQ_HDR_MAX
     add x0, x0, #16
-    bl _arena_alloc
+    bl _core_arena_alloc
     cbz x0, 9f
     mov x20, x0
     TSTG x20, T_req_buf, x9
@@ -36,32 +36,32 @@ FN _request_read
     mov x0, x20
     mov x1, x21
     LSTR x2, "\r\n\r\n"
-    bl _mem_find_cstr
+    bl _core_mem_find_cstr
     tbnz x0, #63, 1b
     add x22, x0, #4
     // Content-Length
     mov x0, x20
     mov x1, x22
     LSTR x2, "\ncontent-length:"
-    bl _mem_find_ci
+    bl _core_mem_find_ci
     mov x23, #0
     tbnz x0, #63, 2f
     add x0, x0, #16
     sub x1, x22, x0
     add x0, x20, x0
-    bl _parse_uint
+    bl _core_parse_uint
     mov x23, x0
 2:  adds x23, x23, x22              // wanted total
     b.cs 3f
     cmp x23, x24
     b.ls 21f
     add x0, x23, #16                // a buffer for all of it
-    bl _arena_alloc
+    bl _core_arena_alloc
     cbz x0, 3f
     mov x25, x0
     mov x1, x20
     mov x2, x21
-    bl _mem_copy
+    bl _core_mem_copy
     mov x20, x25
     TSTG x20, T_req_buf, x9
     mov x24, x23
@@ -85,8 +85,8 @@ FN _request_read
 9:  mov x0, #0
     LEAVE
 
-// bool _request_parse()
-FN _request_parse
+// bool _http_request_parse()
+FN _http_request_parse
     ENTER
     TLDG x19, T_req_buf
     TLDG x20, T_req_hdr_end
@@ -95,7 +95,7 @@ FN _request_parse
     mov x0, x19
     mov x1, x20
     mov w2, #32
-    bl _mem_chr
+    bl _core_mem_chr
     cmp x0, #0
     b.le 9f
     mov x22, x0
@@ -108,7 +108,7 @@ FN _request_parse
     sub x1, x1, #1
     mov x0, x23
     mov w2, #32
-    bl _mem_chr
+    bl _core_mem_chr
     cmp x0, #0
     b.le 9f
     mov x24, x0                     // target len
@@ -118,7 +118,7 @@ FN _request_parse
     mov x0, x23
     mov x1, x24
     mov w2, #63                     // '?'
-    bl _mem_chr
+    bl _core_mem_chr
     mov x25, x24                    // path len
     mov x26, #0                     // query ptr
     mov x27, #0                     // query len
@@ -141,22 +141,22 @@ FN _request_parse
     TLDG x0, T_req_method
     TLDG x1, T_req_method_len
     LSTR x2, "HEAD"
-    bl _slice_eq_cstr
+    bl _core_slice_eq_cstr
     TSTG x0, T_req_is_head, x9
     mov x0, #1
     LEAVE
 9:  mov x0, #0
     LEAVE
 
-// bool _request_method_is(cstr)
-FN _request_method_is
+// bool _http_request_method_is(cstr)
+FN _http_request_method_is
     mov x2, x0
     TLDG x0, T_req_method
     TLDG x1, T_req_method_len
-    b _slice_eq_cstr
+    b _core_slice_eq_cstr
 
-// (ptr, len, found) _form_lookup(data, len, name_cstr) — raw (undecoded) value
-FN _form_lookup
+// (ptr, len, found) _http_form_lookup(data, len, name_cstr) — raw (undecoded) value
+FN _http_form_lookup
     ENTER
     mov x19, x0                     // cursor
     add x20, x0, x1                 // end
@@ -166,14 +166,14 @@ FN _form_lookup
     mov x0, x19
     sub x1, x20, x19
     mov w2, #38                     // '&'
-    bl _mem_chr
+    bl _core_mem_chr
     sub x22, x20, x19
     cmp x0, #0
     csel x22, x0, x22, ge           // segment len
     mov x0, x19
     mov x1, x22
     mov w2, #61                     // '='
-    bl _mem_chr
+    bl _core_mem_chr
     mov x23, x22                    // key len
     add x24, x19, x22               // value ptr
     mov x25, #0                     // value len
@@ -186,7 +186,7 @@ FN _form_lookup
 2:  mov x0, x19
     mov x1, x23
     mov x2, x21
-    bl _slice_eq_cstr
+    bl _core_slice_eq_cstr
     cbnz x0, 7f
     add x19, x19, x22
     add x19, x19, #1
@@ -200,42 +200,42 @@ FN _form_lookup
     mov x2, #0
     LEAVE
 
-// (ptr, len) _request_input(name_cstr) — $request->input('name'), decoded.
+// (ptr, len) _http_request_input(name_cstr) — $request->input('name'), decoded.
 // Searches the query string, then a form-encoded body. ptr = 0 when absent.
-FN _request_input
+FN _http_request_input
     ENTER
     mov x19, x0
     TLDG x0, T_req_query
     TLDG x1, T_req_query_len
     mov x2, x19
-    bl _form_lookup
+    bl _http_form_lookup
     cbnz x2, 5f
     TLDG x0, T_req_body
     TLDG x1, T_req_body_len
     mov x2, x19
-    bl _form_lookup
+    bl _http_form_lookup
     cbnz x2, 5f
     mov x0, #0
     mov x1, #0
     LEAVE
-5:  bl _url_decode
-    bl _trim
+5:  bl _core_url_decode
+    bl _core_trim
     LEAVE
 
-// (ptr, len) _request_header(needle_cstr) — a header's value, trimmed.
+// (ptr, len) _http_request_header(needle_cstr) — a header's value, trimmed.
 // needle is "\n" + the lower-case name + ":", e.g. "\nreferer:". ptr = 0
 // when absent. Values point into the request buffer.
-FN _request_header
+FN _http_request_header
     ENTER
     mov x21, x0
-    bl _str_len
+    bl _core_str_len
     mov x22, x0                     // needle length
     TLDG x19, T_req_buf
     TLDG x20, T_req_hdr_end
     mov x0, x19
     mov x1, x20
     mov x2, x21
-    bl _mem_find_ci
+    bl _core_mem_find_ci
     tbnz x0, #63, 8f
     add x0, x0, x22
     add x9, x19, x0                 // value start
@@ -261,19 +261,19 @@ FN _request_header
     b 4b
 5:  sub x1, x12, x9
     mov x0, x9
-    bl _trim
+    bl _core_trim
     LEAVE
 8:  mov x0, #0
     mov x1, #0
     LEAVE
 
-// (ptr, len) _request_cookie(name_cstr) — $request->cookie('name'), raw.
+// (ptr, len) _http_request_cookie(name_cstr) — $request->cookie('name'), raw.
 // ptr = 0 when absent.
-FN _request_cookie
+FN _http_request_cookie
     ENTER
     mov x21, x0
     LSTR x0, "\ncookie:"
-    bl _request_header
+    bl _http_request_header
     cbz x0, 8f
     mov x19, x0                     // cursor
     add x20, x0, x1                 // end
@@ -289,26 +289,26 @@ FN _request_cookie
 3:  mov x0, x19                     // segment = up to ';'
     sub x1, x20, x19
     mov w2, #59
-    bl _mem_chr
+    bl _core_mem_chr
     sub x22, x20, x19
     cmp x0, #0
     csel x22, x0, x22, ge
     mov x0, x19                     // name = up to '='
     mov x1, x22
     mov w2, #61
-    bl _mem_chr
+    bl _core_mem_chr
     tbnz x0, #63, 5f
     mov x23, x0
     mov x0, x19
     mov x1, x23
     mov x2, x21
-    bl _slice_eq_cstr
+    bl _core_slice_eq_cstr
     cbz x0, 5f
     add x0, x19, x23
     add x0, x0, #1
     sub x1, x22, x23
     sub x1, x1, #1
-    bl _trim
+    bl _core_trim
     LEAVE
 5:  add x19, x19, x22
     b 1b
@@ -316,17 +316,17 @@ FN _request_cookie
     mov x1, #0
     LEAVE
 
-// void _request_spoof_method() — a POST form's _method field (PUT, PATCH or
+// void _http_request_spoof_method() — a POST form's _method field (PUT, PATCH or
 // DELETE, any case) becomes the request method, as Request::getMethod() does
-FN _request_spoof_method
+FN _http_request_spoof_method
     ENTER
     LSTR x0, "POST"
-    bl _request_method_is
+    bl _http_request_method_is
     cbz x0, 9f
     TLDG x0, T_req_body
     TLDG x1, T_req_body_len
     LSTR x2, "_method"
-    bl _form_lookup
+    bl _http_form_lookup
     cbz x2, 9f
     mov x19, x0
     mov x20, x1
@@ -334,7 +334,7 @@ FN _request_spoof_method
 1:  ldr x22, [x21], #8
     cbz x22, 9f
     mov x0, x22
-    bl _str_len
+    bl _core_str_len
     cmp x0, x20
     b.ne 1b
     mov x23, x0                     // ASCII case-insensitive compare

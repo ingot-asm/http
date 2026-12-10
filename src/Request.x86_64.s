@@ -13,14 +13,14 @@
 SECTION_DATA
 .p2align 3
 
-# long _request_read(fd) — reads headers + Content-Length body. <=0 on failure.
+# long _http_request_read(fd) — reads headers + Content-Length body. <=0 on failure.
 #   rbx fd, r12 buffer, r13 total, r14 header end, r15 wanted total,
 #   [rsp] capacity, [rsp+8] the new buffer
-FN _request_read
+FN _http_request_read
     ENTER 16
     mov rbx, rdi
     mov edi, REQ_HDR_MAX + 16
-    call _arena_alloc
+    call _core_arena_alloc
     test rax, rax
     jz 9f
     mov r12, rax
@@ -40,7 +40,7 @@ FN _request_read
     mov rdi, r12
     mov rsi, r13
     LSTR rdx, "\r\n\r\n"
-    call _mem_find_cstr
+    call _core_mem_find_cstr
     test rax, rax
     js 1b
     lea r14, [rax + 4]
@@ -48,7 +48,7 @@ FN _request_read
     mov rdi, r12
     mov rsi, r14
     LSTR rdx, "\ncontent-length:"
-    call _mem_find_ci
+    call _core_mem_find_ci
     xor r15d, r15d
     test rax, rax
     js 2f
@@ -56,21 +56,21 @@ FN _request_read
     mov rsi, r14
     sub rsi, rax
     lea rdi, [r12 + rax]
-    call _parse_uint
+    call _core_parse_uint
     mov r15, rax
 2:  add r15, r14                            # wanted total
     jc 3f
     cmp r15, qword ptr [rsp]
     jbe 21f
     lea rdi, [r15 + 16]                     # a buffer for all of it
-    call _arena_alloc
+    call _core_arena_alloc
     test rax, rax
     jz 3f
     mov qword ptr [rsp + 8], rax
     mov rdi, rax
     mov rsi, r12
     mov rdx, r13
-    call _mem_copy
+    call _core_mem_copy
     mov r12, qword ptr [rsp + 8]
     TSTG r12, T_req_buf
     mov qword ptr [rsp], r15
@@ -95,10 +95,10 @@ FN _request_read
 9:  xor eax, eax
     LEAVE
 
-# bool _request_parse()
+# bool _http_request_parse()
 #   rbx buffer, r12 header end, r13 total, r14 method len / target len,
 #   r15 target start
-FN _request_parse
+FN _http_request_parse
     ENTER
     TLDG rbx, T_req_buf
     TLDG r12, T_req_hdr_end
@@ -107,7 +107,7 @@ FN _request_parse
     mov rdi, rbx
     mov rsi, r12
     mov edx, 32
-    call _mem_chr
+    call _core_mem_chr
     test rax, rax
     jle 9f
     mov r14, rax
@@ -120,7 +120,7 @@ FN _request_parse
     dec rsi
     mov rdi, r15
     mov edx, 32
-    call _mem_chr
+    call _core_mem_chr
     test rax, rax
     jle 9f
     mov r14, rax                            # target len
@@ -129,7 +129,7 @@ FN _request_parse
     mov rdi, r15
     mov rsi, r14
     mov edx, 63                             # '?'
-    call _mem_chr
+    call _core_mem_chr
     mov rcx, r14                            # path len
     xor edx, edx                            # query ptr
     xor r8d, r8d                            # query len
@@ -154,24 +154,24 @@ FN _request_parse
     TLDG rdi, T_req_method
     TLDG rsi, T_req_method_len
     LSTR rdx, "HEAD"
-    call _slice_eq_cstr
+    call _core_slice_eq_cstr
     TSTG rax, T_req_is_head
     mov eax, 1
     LEAVE
 9:  xor eax, eax
     LEAVE
 
-# bool _request_method_is(cstr)
-FN _request_method_is
+# bool _http_request_method_is(cstr)
+FN _http_request_method_is
     mov rdx, rdi
     TLDG rdi, T_req_method
     TLDG rsi, T_req_method_len
-    jmp _slice_eq_cstr
+    jmp _core_slice_eq_cstr
 
-# (ptr, len, found) _form_lookup(data, len, name_cstr) — raw (undecoded) value
+# (ptr, len, found) _http_form_lookup(data, len, name_cstr) — raw (undecoded) value
 #   rbx cursor, r12 end, r13 name, r14 segment len, r15 key len,
 #   [rsp] value ptr, [rsp+8] value len
-FN _form_lookup
+FN _http_form_lookup
     ENTER 16
     mov rbx, rdi                            # cursor
     lea r12, [rdi + rsi]                    # end
@@ -182,7 +182,7 @@ FN _form_lookup
     mov rsi, r12
     sub rsi, rbx
     mov edx, 38                             # '&'
-    call _mem_chr
+    call _core_mem_chr
     mov r14, r12
     sub r14, rbx
     test rax, rax
@@ -190,7 +190,7 @@ FN _form_lookup
     mov rdi, rbx
     mov rsi, r14
     mov edx, 61                             # '='
-    call _mem_chr
+    call _core_mem_chr
     mov r15, r14                            # key len
     lea rcx, [rbx + r14]
     mov qword ptr [rsp], rcx                # value ptr
@@ -207,7 +207,7 @@ FN _form_lookup
 2:  mov rdi, rbx
     mov rsi, r15
     mov rdx, r13
-    call _slice_eq_cstr
+    call _core_slice_eq_cstr
     test rax, rax
     jnz 7f
     lea rbx, [rbx + r14 + 1]
@@ -221,21 +221,21 @@ FN _form_lookup
     xor ecx, ecx
     LEAVE
 
-# (ptr, len) _request_input(name_cstr) — $request->input('name'), decoded.
+# (ptr, len) _http_request_input(name_cstr) — $request->input('name'), decoded.
 # Searches the query string, then a form-encoded body. ptr = 0 when absent.
-FN _request_input
+FN _http_request_input
     ENTER
     mov rbx, rdi
     TLDG rdi, T_req_query
     TLDG rsi, T_req_query_len
     mov rdx, rbx
-    call _form_lookup
+    call _http_form_lookup
     test rcx, rcx
     jnz 5f
     TLDG rdi, T_req_body
     TLDG rsi, T_req_body_len
     mov rdx, rbx
-    call _form_lookup
+    call _http_form_lookup
     test rcx, rcx
     jnz 5f
     xor eax, eax
@@ -243,27 +243,27 @@ FN _request_input
     LEAVE
 5:  mov rdi, rax
     mov rsi, rdx
-    call _url_decode
+    call _core_url_decode
     mov rdi, rax
     mov rsi, rdx
-    call _trim
+    call _core_trim
     LEAVE
 
-# (ptr, len) _request_header(needle_cstr) — a header's value, trimmed.
+# (ptr, len) _http_request_header(needle_cstr) — a header's value, trimmed.
 # needle is "\n" + the lower-case name + ":", e.g. "\nreferer:". ptr = 0
 # when absent. Values point into the request buffer.
 #   rbx _req_buf, r12 header block length, r13 needle, r14 needle length
-FN _request_header
+FN _http_request_header
     ENTER
     mov r13, rdi
-    call _str_len
+    call _core_str_len
     mov r14, rax                            # needle length
     TLDG rbx, T_req_buf
     TLDG r12, T_req_hdr_end
     mov rdi, rbx
     mov rsi, r12
     mov rdx, r13
-    call _mem_find_ci
+    call _core_mem_find_ci
     test rax, rax
     js 8f
     add rax, r14
@@ -289,20 +289,20 @@ FN _request_header
     inc rsi
     jmp 4b
 5:  sub rsi, rdi
-    call _trim
+    call _core_trim
     LEAVE
 8:  xor eax, eax
     xor edx, edx
     LEAVE
 
-# (ptr, len) _request_cookie(name_cstr) — $request->cookie('name'), raw.
+# (ptr, len) _http_request_cookie(name_cstr) — $request->cookie('name'), raw.
 # ptr = 0 when absent.
 #   rbx cursor, r12 end, r13 name, r14 segment len, r15 name len
-FN _request_cookie
+FN _http_request_cookie
     ENTER
     mov r13, rdi
     LSTR rdi, "\ncookie:"
-    call _request_header
+    call _http_request_header
     test rax, rax
     jz 8f
     mov rbx, rax                            # cursor
@@ -320,7 +320,7 @@ FN _request_cookie
     mov rsi, r12
     sub rsi, rbx
     mov edx, 59
-    call _mem_chr
+    call _core_mem_chr
     mov r14, r12
     sub r14, rbx
     test rax, rax
@@ -328,21 +328,21 @@ FN _request_cookie
     mov rdi, rbx                            # name = up to '='
     mov rsi, r14
     mov edx, 61
-    call _mem_chr
+    call _core_mem_chr
     test rax, rax
     js 5f
     mov r15, rax
     mov rdi, rbx
     mov rsi, r15
     mov rdx, r13
-    call _slice_eq_cstr
+    call _core_slice_eq_cstr
     test rax, rax
     jz 5f
     lea rdi, [rbx + r15 + 1]
     mov rsi, r14
     sub rsi, r15
     dec rsi
-    call _trim
+    call _core_trim
     LEAVE
 5:  add rbx, r14
     jmp 1b
@@ -350,19 +350,19 @@ FN _request_cookie
     xor edx, edx
     LEAVE
 
-# void _request_spoof_method() — a POST form's _method field (PUT, PATCH or
+# void _http_request_spoof_method() — a POST form's _method field (PUT, PATCH or
 # DELETE, any case) becomes the request method, as Request::getMethod() does
 #   rbx value ptr, r12 value len, r13 table cursor, r14 candidate, r15 its len
-FN _request_spoof_method
+FN _http_request_spoof_method
     ENTER
     LSTR rdi, "POST"
-    call _request_method_is
+    call _http_request_method_is
     test rax, rax
     jz 9f
     TLDG rdi, T_req_body
     TLDG rsi, T_req_body_len
     LSTR rdx, "_method"
-    call _form_lookup
+    call _http_form_lookup
     test rcx, rcx
     jz 9f
     mov rbx, rax
@@ -373,7 +373,7 @@ FN _request_spoof_method
     test r14, r14
     jz 9f
     mov rdi, r14
-    call _str_len
+    call _core_str_len
     cmp rax, r12
     jne 1b
     mov r15, rax                            # ASCII case-insensitive compare
